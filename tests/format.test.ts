@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { banjarkaSplit, editTimeLeft, EDIT_WINDOW_MS, fmtMoney, fmtSlsh, fmtUsd, fmtUsdPrecise, periodRange, rangeToIso, toUsd } from "@/lib/format";
+import { banjarkaSplit, editTimeLeft, EDIT_WINDOW_MS, fmtMoney, fmtSlsh, fmtUsd, fmtUsdPrecise, isYmd, periodRange, rangeToIso, toUsd } from "@/lib/format";
 import { errorKey } from "@/lib/errors";
 import { isValidUsername, usernameToEmail } from "@/lib/staff";
 import { passwordProblem } from "@/lib/password";
@@ -51,6 +51,24 @@ describe("periods (Hargeisa time)", () => {
   });
   it("rejects malformed dates", () => {
     expect(periodRange("custom", "x'; drop", "2026-11-02").from).toBeNull();
+  });
+  it("rejects dates that are not real calendar days instead of crashing", () => {
+    expect(isYmd("2026-02-28")).toBe(true);
+    expect(isYmd("2028-02-29")).toBe(true); // leap year
+    for (const bad of ["2026-13-01", "2026-02-29", "2026-02-31", "2026-04-31", "2026-00-10", "0000-01-01", "2026-1-01", "", undefined]) {
+      expect(isYmd(bad)).toBe(false);
+    }
+    // Before: rangeToIso threw "RangeError: Invalid time value" for 2026-13-01 (reports/expenses page error, CSV 500).
+    const r = periodRange("custom", "2026-13-01", "2026-02-31");
+    expect(r).toEqual({ from: null, to: null });
+    expect(rangeToIso(r)).toEqual({ start: null, end: null });
+    expect(periodRange("custom", "2026-11-01", "2026-02-30")).toEqual({ from: "2026-11-01", to: null });
+  });
+  it("a reversed custom range is swapped, not shown as empty", () => {
+    expect(periodRange("custom", "2026-11-20", "2026-11-01")).toEqual({ from: "2026-11-01", to: "2026-11-20" });
+    expect(periodRange("custom", "2026-11-05", "2026-11-05")).toEqual({ from: "2026-11-05", to: "2026-11-05" });
+    const iso = rangeToIso(periodRange("custom", "2026-11-02", "2026-11-01"));
+    expect(iso).toEqual({ start: "2026-10-31T21:00:00.000Z", end: "2026-11-02T21:00:00.000Z" });
   });
 });
 

@@ -2,8 +2,8 @@ import Link from "next/link";
 import { getStaffNames, requireAdmin } from "@/lib/session";
 import { getT } from "@/lib/i18n/server";
 import { listProducts } from "@/lib/data";
-import { fmtUsd, periodRange, rangeToIso } from "@/lib/format";
-import type { Expense } from "@/lib/types";
+import { fmtUsd, num, periodRange, rangeToIso } from "@/lib/format";
+import type { Expense, ReportSummary } from "@/lib/types";
 import { Icon } from "@/components/Icon";
 import { PageHeader, SectionHeader, StatCard } from "@/components/kit";
 import { PeriodChips, parsePeriod } from "@/components/PeriodChips";
@@ -25,12 +25,16 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
   if (iso.start) q = q.gte("created_at", iso.start);
   if (iso.end) q = q.lt("created_at", iso.end);
   if (kind) q = q.eq("kind", kind);
-  const [{ data }, staff, products] = await Promise.all([q, getStaffNames(s.business.id), listProducts(s.supabase, s.business.id, { includeArchived: true })]);
+  const [{ data }, staff, products, report] = await Promise.all([
+    q, getStaffNames(s.business.id), listProducts(s.supabase, s.business.id, { includeArchived: true }),
+    // Totals come from the database over the whole period, not from the (capped) list below.
+    s.supabase.rpc("report_summary", { p_from: range.from, p_to: range.to }),
+  ]);
   const rows = (data ?? []) as Expense[];
   const names = Object.fromEntries(products.map((p) => [p.id, p.name]));
-  const active = rows.filter((r) => r.status === "active");
-  const cash = active.filter((r) => r.kind === "cash").reduce((a, r) => a + Number(r.amount_usd), 0);
-  const item = active.filter((r) => r.kind === "item").reduce((a, r) => a + Number(r.amount_usd), 0);
+  const r = (report.data ?? {}) as Partial<ReportSummary>;
+  const cash = kind === "item" ? 0 : num(r.cash_expenses_usd);
+  const item = kind === "cash" ? 0 : num(r.item_usage_cost_usd);
   const base = { period, ...(range.from && period === "custom" ? { from: range.from } : {}), ...(range.to && period === "custom" ? { to: range.to } : {}) };
   const qs = new URLSearchParams(base).toString();
 

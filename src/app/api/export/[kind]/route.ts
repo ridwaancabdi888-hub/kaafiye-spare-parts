@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSession, getStaffNames } from "@/lib/session";
 import { periodRange, rangeToIso, type Period } from "@/lib/format";
+import { fetchAllRows } from "@/lib/paging";
 
 const csvCell = (v: unknown) => {
   if (v === null || v === undefined) return "";
@@ -26,23 +27,31 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ kind
 
   const sp = req.nextUrl.searchParams;
   const range = periodRange((sp.get("period") as Period) ?? "all", sp.get("from") ?? undefined, sp.get("to") ?? undefined);
-  let q = s.supabase.from(spec.table).select("*").eq("business_id", s.business.id).order(spec.date, { ascending: true }).limit(10000);
-  if (spec.date === "work_date") {
-    if (range.from) q = q.gte("work_date", range.from);
-    if (range.to) q = q.lte("work_date", range.to);
-  } else {
-    const iso = rangeToIso(range);
-    if (iso.start) q = q.gte("created_at", iso.start);
-    if (iso.end) q = q.lt("created_at", iso.end);
-  }
-  const [{ data, error }, staff, products] = await Promise.all([
-    q,
-    getStaffNames(s.business.id),
-    s.supabase.from("products").select("id, name").eq("business_id", s.business.id),
+  const iso = rangeToIso(range);
+  const businessId = s.business.id;
+  // A fresh query per page: every page re-applies the same filters and a stable order (id last).
+  const pageQuery = (from: number, to: number) => {
+    let q = s.supabase.from(spec.table).select("*").eq("business_id", businessId).order(spec.date, { ascending: true });
+    if (spec.date === "work_date") {
+      if (range.from) q = q.gte("work_date", range.from);
+      if (range.to) q = q.lte("work_date", range.to);
+      q = q.order("created_at", { ascending: true });
+    } else {
+      if (iso.start) q = q.gte("created_at", iso.start);
+      if (iso.end) q = q.lt("created_at", iso.end);
+    }
+    return q.order("id", { ascending: true }).range(from, to);
+  };
+  const [result, staff, products] = await Promise.all([
+    fetchAllRows<Record<string, unknown>>(pageQuery),
+    getStaffNames(businessId),
+    s.supabase.from("products").select("id, name").eq("business_id", businessId),
   ]);
-  if (error) return NextResponse.json({ error: "query failed" }, { status: 500 });
+  const data = result.data;
+  if (!data) return NextResponse.json({ error: "query failed" }, { status: 500 });
+  if (result.truncated) return NextResponse.json({ error: "too many rows; choose a shorter period" }, { status: 413 });
   const pname = Object.fromEntries((products.data ?? []).map((p) => [p.id, p.name]));
-  const rows = (data ?? []).map((r: Record<string, unknown>) => ({
+  const rows = data.map((r) => ({
     ...r,
     employee: staff.names[r.created_by as string] ?? r.created_by,
     product: r.product_id ? pname[r.product_id as string] ?? r.product_id : "",

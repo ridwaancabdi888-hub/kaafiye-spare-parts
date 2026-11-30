@@ -114,6 +114,16 @@ export function weekStart(d = new Date()) {
   return localDate(new Date(noon.getTime() - back * 86400000));
 }
 
+/**
+ * A real calendar day written as YYYY-MM-DD. "2026-13-01" or "2026-02-31" are rejected: they crashed
+ * the date maths (RangeError) or made Postgres reject the report query, so the page showed nothing.
+ */
+export function isYmd(s: unknown): s is string {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s && s >= "1900-01-01";
+}
+
 export type Period = "today" | "week" | "month" | "all" | "custom";
 export function periodRange(period: Period, from?: string, to?: string): { from: string | null; to: string | null } {
   const today = localDate();
@@ -121,8 +131,10 @@ export function periodRange(period: Period, from?: string, to?: string): { from:
   if (period === "week") return { from: weekStart(), to: today };
   if (period === "month") return { from: monthStart(), to: today };
   if (period === "custom") {
-    const ok = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null);
-    return { from: ok(from), to: ok(to) };
+    const f = isYmd(from) ? from : null;
+    const t = isYmd(to) ? to : null;
+    // Typed the dates the wrong way round: show the range they meant instead of an empty report.
+    return f && t && f > t ? { from: t, to: f } : { from: f, to: t };
   }
   return { from: null, to: null };
 }
